@@ -1,136 +1,97 @@
+<# :
 @echo off
 chcp 65001 >nul
-setlocal disabledelayedexpansion
-
-:: =========================================================================
-:: AUTO-DETECÇÃO E AUTO-RESOLUÇÃO DO FFMPEG (100% AUTOMÁTICO)
-:: =========================================================================
-set "FFMPEG_BIN="
-set "CACHE_FILE=%~dp0.ffmpeg_path.cache"
-
-:: 1. Verifica se já salvou o caminho numa execução anterior
-if exist "%CACHE_FILE%" (
-    set /p FFMPEG_BIN=<"%CACHE_FILE%"
-)
-if defined FFMPEG_BIN (
-    if not exist "%FFMPEG_BIN%" set "FFMPEG_BIN="
-)
-
-:: 2. Verifica na mesma pasta do script ou no PATH global do Windows
-if not defined FFMPEG_BIN if exist "%~dp0ffmpeg.exe" set "FFMPEG_BIN=%~dp0ffmpeg.exe"
-if not defined FFMPEG_BIN (
-    for /f "delims=" %%I in ('where ffmpeg 2^>nul') do (
-        if not defined FFMPEG_BIN set "FFMPEG_BIN=%%I"
-    )
-)
-
-:: 3. Pergunta ao Python onde está o ffmpeg (caso esteja em pacotes do Whisper/imageio)
-if not defined FFMPEG_BIN (
-    for /f "delims=" %%I in ('python -c "import shutil; p=shutil.which('ffmpeg'); print(p if p else '')" 2^>nul') do (
-        if not defined FFMPEG_BIN if exist "%%I" set "FFMPEG_BIN=%%I"
-    )
-)
-if not defined FFMPEG_BIN (
-    for /f "delims=" %%I in ('python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())" 2^>nul') do (
-        if not defined FFMPEG_BIN if exist "%%I" set "FFMPEG_BIN=%%I"
-    )
-)
-
-:: 4. Varre a sua pasta de Usuário (Desktop, Downloads, AppData, LosslessCut, etc.) e o Disco D:
-if not defined FFMPEG_BIN (
-    echo Localizando o ffmpeg.exe no seu computador ^(isso leva apenas alguns segundos na 1a vez^)...
-    for /f "delims=" %%A in ('dir /s /b "%UserProfile%\ffmpeg.exe" "%LocalAppData%\ffmpeg.exe" "C:\ffmpeg*.*" "D:\*ffmpeg.exe" 2^>nul') do (
-        if not defined FFMPEG_BIN set "FFMPEG_BIN=%%A"
-    )
-)
-
-:: 5. Se realmente não existir em lugar nenhum, instala sozinho via WinGet
-if not defined FFMPEG_BIN (
-    echo FFmpeg nao encontrado nas pastas. Baixando automaticamente via Windows Package Manager...
-    winget install --id Gyan.FFmpeg -e --source winget --accept-source-agreements --accept-package-agreements
-    for /f "delims=" %%A in ('dir /s /b "%LocalAppData%\Microsoft\WinGet\Packages\*ffmpeg.exe" 2^>nul') do (
-        if not defined FFMPEG_BIN set "FFMPEG_BIN=%%A"
-    )
-)
-
-:: Salva o caminho encontrado para nunca mais precisar procurar
-if defined FFMPEG_BIN (
-    >"%CACHE_FILE%" echo %FFMPEG_BIN%
-) else (
-    echo [ERRO CRITICO] Nao foi possivel localizar nem baixar o FFmpeg automaticamente.
-    pause
-    exit /b
-)
-
-echo ========================================================
-echo   CONVERSOR PARA H.264 (COMPATÍVEL COM PREMIERE PRO)
-echo ========================================================
-echo FFmpeg ativo: "%FFMPEG_BIN%"
-echo.
-echo Escolha o formato de saída:
-echo [1] Manter a mesma extensão original (.mov)
-echo [2] Mudar extensão para .mp4
-set "ext_opt=1"
-set /p ext_opt="Digite 1 ou 2 (Padrão = 1): "
-
-echo.
-echo Escolha o processador de codificação:
-echo [1] CPU (libx264 - Maior qualidade/precisão, mais lento)
-echo [2] GPU NVIDIA (h264_nvenc - Muito mais rápido)
-set "enc_opt=1"
-set /p enc_opt="Digite 1 ou 2 (Padrão = 1): "
-
-if "%~1" neq "" (
-    :loop_args
-    if "%~1"=="" goto :fim
-    call :processar "%~1"
-    shift
-    goto :loop_args
-) else (
-    cd /d "%~dp0"
-    for %%F in (*.mov) do (
-        call :processar "%%~fF"
-    )
-)
-
-:fim
-echo.
-echo ========================================================
-echo Processo finalizado!
-echo ========================================================
+title Baixar do Google Drive (rclone)
+set "SCRIPT_DIR=%~dp0"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$linhas = Get-Content -LiteralPath '%~f0' -Encoding UTF8; $idx = [array]::IndexOf($linhas, '#>'); $codigo = $linhas[($idx+1)..($linhas.Count-1)] -join \"`n\"; Invoke-Expression $codigo"
 pause
 exit /b
+#>
 
-:processar
-set "input_file=%~1"
-set "file_dir=%~dp1"
-set "filename=%~n1"
-set "orig_ext=%~x1"
+Clear-Host
+$pastaBase = $env:SCRIPT_DIR.TrimEnd('\')
+$dest = Join-Path $pastaBase "EXPORT"
 
-set "out_dir=%file_dir%Convertidos_Premiere"
-if not exist "%out_dir%" mkdir "%out_dir%"
+# 1. Verifica se o rclone esta instalado neste PC; se nao estiver, instala sozinho
+if (-not (Get-Command rclone -ErrorAction SilentlyContinue)) {
+    Write-Host "O rclone nao foi encontrado neste computador. Instalando automaticamente..." -ForegroundColor Cyan
+    winget install Rclone.Rclone --accept-source-agreements --accept-package-agreements
+    $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+}
 
-if "%ext_opt%"=="2" (
-    set "out_ext=.mp4"
-) else (
-    set "out_ext=%orig_ext%"
-)
+# 2. Verifica se a conta Google (gdrive:) ja esta logada neste PC; se nao estiver, abre o navegador
+$remotes = rclone listremotes 2>$null
+if (-not ($remotes -match "^gdrive:")) {
+    Write-Host "Conta Google ainda nao conectada neste PC!" -ForegroundColor Yellow
+    Write-Host "Abrindo o navegador para voce fazer login e autorizar..." -ForegroundColor Cyan
+    rclone config create gdrive drive scope=drive
+    Write-Host "`nLogin concluido com sucesso!`n" -ForegroundColor Green
+}
 
-set "output_file=%out_dir%\%filename%%out_ext%"
+# 3. Cria a pasta EXPORT se nao existir
+if (-not (Test-Path -LiteralPath $dest)) {
+    New-Item -ItemType Directory -Path $dest -Force | Out-Null
+}
 
-echo.
-echo Convertendo: "%filename%%orig_ext%"
-echo Destino:     "%output_file%"
+$clip = Get-Clipboard
+if ($clip -match "(folders|file/d)/([a-zA-Z0-9_-]+)" -or $clip -match "[?&]id=([a-zA-Z0-9_-]+)") {
+    $padrao = $clip
+    Write-Host "Link do Drive detectado no seu Ctrl+C:`n$padrao`n" -ForegroundColor Green
+} else {
+    $padrao = ""
+}
 
-if "%enc_opt%"=="2" (
-    "%FFMPEG_BIN%" -hide_banner -loglevel warning -stats -i "%input_file%" -map 0:v:0 -map 0:a? -c:v h264_nvenc -preset p6 -rc vbr -cq 18 -pix_fmt yuv420p -fps_mode cfr -c:a aac -b:a 320k -ar 48000 -movflags +faststart -y "%output_file%"
-) else (
-    "%FFMPEG_BIN%" -hide_banner -loglevel warning -stats -i "%input_file%" -map 0:v:0 -map 0:a? -c:v libx264 -preset fast -crf 18 -pix_fmt yuv420p -fps_mode cfr -c:a aac -b:a 320k -ar 48000 -movflags +faststart -y "%output_file%"
-)
+$url = Read-Host "Cole o link do Drive (ou aperte Enter para usar o link do Ctrl+C)"
+if ([string]::IsNullOrWhiteSpace($url)) { $url = $padrao }
 
-if %errorlevel% neq 0 (
-    echo [!] Ocorreu um erro ao converter "%filename%%orig_ext%".
-) else (
-    echo [OK] Conversão concluída com sucesso!
-)
-goto :eof
+# CASO 1: Link direto de um ARQUIVO unico (/file/d/ID ou ?id=ID)
+if ($url -match "file/d/([a-zA-Z0-9_-]+)" -or $url -match "[?&]id=([a-zA-Z0-9_-]+)") {
+    $id = $matches[1]
+    Write-Host "`nBaixando arquivo unico ID [$id] direto para:`n$dest`n" -ForegroundColor Green
+    rclone backend copyid "gdrive:" $id "$dest/" -P
+    Write-Host "`nDownload concluido com sucesso! Abrindo a pasta..." -ForegroundColor Green
+    explorer.exe "$dest"
+    exit
+}
+
+# CASO 2: Link de uma PASTA (/folders/ID)
+if ($url -match "folders/([a-zA-Z0-9_-]+)") {
+    $id = $matches[1]
+} else {
+    $id = $url.Trim()
+}
+
+if ($id.Length -lt 15) {
+    Write-Host "`nERRO: Link ou ID invalido!" -ForegroundColor Red
+    exit
+}
+
+Write-Host "`nCarregando lista de arquivos da pasta [$id]..." -ForegroundColor Yellow
+$arquivos = rclone lsf "gdrive:" --drive-root-folder-id $id
+
+if (-not $arquivos) {
+    Write-Host "Nenhum arquivo encontrado ou erro de acesso." -ForegroundColor Red
+    exit
+}
+
+Write-Host ">> Uma janela abriu! Selecione nela qual(is) video(s) deseja baixar e clique em OK." -ForegroundColor Cyan
+
+$selecionados = $arquivos | Out-GridView -Title "Digite no topo para filtrar, clique no video e aperte OK (Ctrl+A seleciona tudo)" -OutputMode Multiple
+
+if (-not $selecionados) {
+    Write-Host "`nNenhum arquivo selecionado. Operacao cancelada." -ForegroundColor Yellow
+    exit
+}
+
+foreach ($item in $selecionados) {
+    Write-Host "`nBaixando: $item" -ForegroundColor Green
+    if ($item.EndsWith("/")) {
+        $sub = $item.TrimEnd("/")
+        rclone copy "gdrive:$sub" "$dest\$sub" --drive-root-folder-id $id -P --transfers 8
+    } else {
+        rclone copy "gdrive:$item" "$dest" --drive-root-folder-id $id -P --transfers 8
+    }
+}
+
+Write-Host "`nDownload concluido na pasta EXPORT! Abrindo a pasta..." -ForegroundColor Green
+explorer.exe "$dest"
